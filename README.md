@@ -1,104 +1,94 @@
-# AI-Driven Parametric CAD Automation
+# Parametric CAD Automation
 
-Programmatic CAD automation repository demonstrating industrial asset generation with FreeCAD Python and OpenSCAD. The project converts high-level parameters into exact spatial geometry: a manufacturable mounting bracket and a paired gear assembly.
+Code-generated mechanical parts. A FreeCAD Python script builds a ribbed mounting bracket as a B-Rep solid from a validated parameter set, and an OpenSCAD script builds a meshing spur-gear pair from tooth counts and module. Feature positions are computed, never placed by hand, so changing one dimension regenerates a consistent part and a matching inspection table.
 
-## Executive Summary
+**Stack:** Python 3 with FreeCAD's `Part` API (OpenCASCADE kernel), OpenSCAD, pytest.
 
-This repository demonstrates how automation can turn engineering intent into 3D assets. Instead of manually sketching features, the scripts define parameter contracts, validate dimensions, calculate feature placement mathematically, and compile geometry through mature CAD kernels.
+The design goal is a parameter contract that software can drive. Anything that can emit a parameter set, such as a batch script, a spreadsheet export, or a language model constrained to the schema, can produce a valid part or get a specific validation error back.
 
-Core signals:
+## Bracket generator (FreeCAD)
 
-- Python-driven FreeCAD generation.
-- OpenCASCADE-backed boolean solid modeling.
-- Parametric bolt-hole arrays and wall features.
-- Scripted OpenSCAD gear assembly using pitch geometry and tooth profile logic.
-- Inspection metadata for dimensions, hole centers, and model metrics.
-- Documentation for review, execution, and extension.
-
-## System Architecture
-
-```text
-Parametric-CAD-Automation
-|-- freecad_bracket_generator.py
-|   |-- BracketParameters validation
-|   |-- Base, wall, and rib solid generation
-|   |-- Equidistant bolt-hole placement
-|   |-- Boolean cutting and fillet pass
-|   `-- FreeCAD document publication
-|-- parametric_gear_assembly.scad
-|   |-- Gear parameter definitions
-|   |-- Pitch/root/outer radius functions
-|   |-- Tooth profile generation
-|   |-- Hub, spoke, bore, pitch-circle modules
-|   `-- Correct center-distance gear pairing
-`-- docs
-    `-- TECHNICAL_REVIEW.md
+```mermaid
+flowchart LR
+    p[BracketParameters] --> v{validate}
+    v -->|ValueError| stop([Rejected with reason])
+    v --> base[Base plate]
+    v --> wall[Back wall]
+    v --> ribs[Gusset ribs]
+    base --> fuse[Boolean fuse]
+    wall --> fuse
+    ribs --> fuse
+    fuse --> holes[Cut base and wall holes]
+    holes --> fillet[Fillet pass with fallback]
+    fillet --> doc[FreeCAD document with parameters attached]
+    fillet --> report[Inspection report]
+    p --> table[Hole feature table]
+    table --> report
 ```
 
-## Core Technologies
+**Parameter contract.** `BracketParameters` is a frozen dataclass with twelve dimensions. `validate()` rejects combinations that cannot produce a solid before any geometry is built: non-positive stock sizes, a wall no taller than the base, fewer than two bolts, a bolt wider than the part, a margin that leaves no span, and a negative fillet.
 
-### Python
+**Computed placement.** Base bolt centers are evenly spaced between the edge margins:
 
-Python is the automation layer for the FreeCAD model. It validates inputs, computes placement, orchestrates boolean operations, and publishes data-rich CAD objects.
+```
+pitch = (length - 2 * edge_margin) / (bolt_count - 1)
+x_i   = edge_margin + i * pitch          for i = 0 .. bolt_count - 1
+```
 
-### FreeCAD
+Holes sit on the base centerline, wall holes are mirrored about the part midline, and ribs are spaced at `length / (rib_count + 1)`. Changing `length` or `bolt_count` moves every dependent feature.
 
-FreeCAD provides the document model and the `Part` API. The script delegates exact B-Rep operations to the OpenCASCADE C++ kernel through FreeCAD's Python bindings.
+**Solid modeling.** Base, wall, and ribs are fused into one shape, cylinders are cut through for the holes, and a fillet pass rounds the edges. Filleting after booleans can fail on short edges, so the pass is wrapped: on failure the unfilleted solid is kept and a warning is logged instead of losing the part.
 
-### OpenSCAD
+**Inspection output.** The same parameter object produces the model and a feature table (hole name, diameter, center, axis) along with computed volume, surface area, and bounding box. The table is written to a plain-text report and the parameters are stored as properties on the FreeCAD feature, so a generated file documents how it was made.
 
-OpenSCAD provides script-to-solid compilation. The gear assembly uses functions, modules, trigonometry, and constructive solid geometry to produce a parametric mechanism.
-
-## Implementation Instructions
-
-### FreeCAD Bracket
-
-Open FreeCAD and run:
+Run it from the FreeCAD Python console or `FreeCADCmd`:
 
 ```python
 exec(open("freecad_bracket_generator.py").read())
 ```
 
-Tune values in `BracketParameters` to regenerate variants:
+## Gear pair (OpenSCAD)
 
-- `length`
-- `width`
-- `thickness`
-- `wall_height`
-- `bolt_count`
-- `bolt_diameter`
-- `bolt_edge_margin`
-- `rib_count`
+Gear geometry follows standard spur-gear relations, with tooth count `z`, module `m`, and pressure angle `a`:
 
-The script prints hole-center tables and model metadata to the FreeCAD console.
+| Quantity | Formula | Defaults (z = 28 and 18, m = 2.4) |
+| --- | --- | --- |
+| Pitch radius | `m * z / 2` | 33.6 mm and 21.6 mm |
+| Addendum, dedendum | `m`, `1.25 * m` | 2.4 mm, 3.0 mm |
+| Base radius | `pitch_radius * cos(a)` | `a` = 20 degrees |
+| Center distance | `m * (z1 + z2) / 2` | 55.2 mm |
+| Ratio | `z1 / z2` | 1.56 : 1 |
 
-### OpenSCAD Gear Assembly
+Tooth flanks are sampled from the involute of the base circle,
 
-Open `parametric_gear_assembly.scad` in OpenSCAD and preview or render.
+```
+x = r_b * (cos t + t * sin t)
+y = r_b * (sin t - t * cos t)
+```
 
-Primary parameters:
+mirrored to form each tooth, and patterned around the gear. Each gear gets a hub, spokes, and a bore. The second gear is placed at the computed center distance and rotated by half a tooth pitch so the teeth interleave. Pitch circles and the centerline are drawn as reference geometry, and the script echoes radii and center distance to the console.
 
-- `gear_a_teeth`
-- `gear_b_teeth`
-- `gear_module`
-- `gear_thickness`
-- `pressure_angle`
-- `bore_radius`
-- `backlash_degrees`
+Open `parametric_gear_assembly.scad` in OpenSCAD, then change `gear_a_teeth`, `gear_b_teeth`, or `gear_module` and the pair is repositioned at the correct center distance.
 
-The gear pair is positioned by the sum of pitch radii, preserving meshing alignment when tooth counts or module size change.
+## Tests
 
-## Review Guide
+```bash
+pip install pytest
+pytest
+```
 
-See [docs/TECHNICAL_REVIEW.md](docs/TECHNICAL_REVIEW.md) for validation notes, geometry assumptions, and reviewer checkpoints.
+20 tests cover the bracket's validation rules and placement math: even spacing inside the margins for several bolt counts, symmetry about the midline, tracking of length changes, wall-hole position, and agreement between the inspection table and the computed centers. FreeCAD is stubbed, so the suite runs with plain Python. Boolean and fillet operations are verified by running the script in FreeCAD.
 
-## Engineering Value
+## Limitations
 
-This repository demonstrates:
+- The tooth profile samples the involute at a few points per flank. It is suitable for visualization and printing, not for load-rated gear design, and it does not check undercut or interference at low tooth counts.
+- The fillet pass targets all edges with one radius.
+- Export to STEP or STL is done from the FreeCAD and OpenSCAD interfaces, not by the scripts.
 
-- Automated industrial asset generation.
-- Programmatic spatial reasoning.
-- Feature placement through mathematics instead of manual drafting.
-- CAD-kernel integration from scripting languages.
-- Clean documentation for technical review.
-- A foundation for AI-assisted design variant generation.
+## Next steps
+
+- JSON-driven batches to generate a family of bracket variants in one run
+- STEP and STL export from the script, with the inspection report alongside
+- Tolerance and backlash studies for the gear pair
+
+More detail in [docs/TECHNICAL_REVIEW.md](docs/TECHNICAL_REVIEW.md).

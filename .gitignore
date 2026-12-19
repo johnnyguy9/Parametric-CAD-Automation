@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.FCStd1
+*.FCBak
+bracket_inspection_report.txt
