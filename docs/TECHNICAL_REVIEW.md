@@ -1,6 +1,6 @@
 # Technical Review Guide
 
-This repository is a compact demonstration of script-driven CAD automation. It is intended for reviewers who care about geometry quality, parameter discipline, and repeatable model generation.
+Notes for checking and extending the generators.
 
 ## FreeCAD Bracket Review
 
@@ -39,13 +39,13 @@ Recommended OpenSCAD checks:
 
 ## Quality Gates
 
-Static Python syntax check:
+Parameter validation and placement math:
 
 ```bash
-python -m py_compile freecad_bracket_generator.py
+pytest
 ```
 
-Renderer checks require FreeCAD and OpenSCAD installations.
+Solid modeling and rendering checks require FreeCAD and OpenSCAD installations.
 
 ## Extension Points
 
